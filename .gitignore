@@ -2,3 +2,5 @@
 venv/
 env/
 .idea/
+*.json
+node_modules/
