@@ -3,6 +3,7 @@ import sys
 import argparse
 from pathlib import Path
 import json
+import subprocess
 
 
 def load_config(config_path):
@@ -168,6 +169,40 @@ def topological_sort(graph):
     return result
 
 
+def graph_to_d2(graph):
+    lines = []
+    for pkg, deps in graph.items():
+        for dep in deps:
+            lines.append(f'  "{pkg}" -> "{dep}"')
+    return "graph {\n" + "\n".join(lines) + "\n}"
+
+
+def save_svg_from_d2(d2_content, output_path):
+    d2_file = "temp.d2"
+    with open(d2_file, "w", encoding="utf-8") as f:
+        f.write(d2_content)
+
+    print(f"[DEBUG] Calling: d2 {d2_file} {output_path}")
+
+    # Попробуем вызвать d2 напрямую
+    result = subprocess.run(
+        ["d2", d2_file, output_path],
+        capture_output=True,
+        text=True
+    )
+
+    print(f"[DEBUG] D2 return code: {result.returncode}")
+    if result.stdout:
+        print(f"[DEBUG] D2 stdout: {result.stdout}")
+    if result.stderr:
+        print(f"[DEBUG] D2 stderr: {result.stderr}")
+
+    if result.returncode != 0:
+        raise RuntimeError(f"D2 failed with return code {result.returncode}")
+    else:
+        print(f"SVG successfully saved to {output_path}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Dependency Graph Visualizer")
     parser.add_argument(
@@ -180,6 +215,11 @@ def main():
         "--show-load-order",
         action="store_true",
         help="Show the load order of dependencies (topological sort)"
+    )
+    parser.add_argument(
+        "--visualize",
+        action="store_true",
+        help="Generate D2 diagram and save as SVG"
     )
     args = parser.parse_args()
 
@@ -213,6 +253,14 @@ def main():
             load_order = topological_sort(graph)
             print("\nLoad order (topological sort):")
             print(load_order)
+        elif args.visualize:
+            print("[DEBUG] Visualize mode is ON")
+            d2_content = graph_to_d2(graph)
+            print("\nD2 representation:")
+            print(d2_content)
+
+            output_image = config['output_image']
+            save_svg_from_d2(d2_content, output_path=output_image)
         else:
             print("\nDependency graph built:")
             print("{")

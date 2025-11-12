@@ -2,3 +2,5 @@
 venv/
 env/
 .idea/
+*.d2
+node_modules/
