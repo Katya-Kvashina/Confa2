@@ -1,0 +1,7 @@
+package_name = "A"
+repository_url = "https://example.com"
+test_repo_mode = true
+test_repo_path = "test_graph2.txt"
+output_image = "graph2.png"
+max_depth = 4
+filter_substring = "X"

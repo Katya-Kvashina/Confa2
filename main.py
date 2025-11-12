@@ -2,7 +2,6 @@ import toml
 import sys
 import argparse
 from pathlib import Path
-# from xml.etree import ElementTree as ET  # Пока не используется
 import json
 
 
@@ -59,13 +58,6 @@ def validate_config(config):
 
 
 def load_test_graph(path):
-    """
-    Загружает граф из тестового файла.
-    Формат:
-    A -> B
-    A -> C
-    B -> D
-    """
     graph = {}
     with open(path, 'r', encoding='utf-8') as f:
         for line in f:
@@ -86,7 +78,6 @@ def get_dependencies_from_test_graph(graph, package_name):
 
 def get_package_dependencies_real(package_name, repository_url):
     # Заглушка: возвращает зависимости с версиями
-    # В реальном приложении тут будет парсинг .nuspec
     deps_map = {
         'example-package': [
             {"name": "Newtonsoft.Json", "version": "13.0.1"},
@@ -131,22 +122,50 @@ def build_dependency_graph(start_package, config):
 
         visited.add(current)
 
-        # Получаем зависимости
         deps = dependencies_func(current)
 
-        # Фильтруем по подстроке
         if filter_substring:
             deps = [d for d in deps if filter_substring.lower() not in d.lower()]
 
-        # Добавляем в граф
         graph[current] = deps
 
-        # Добавляем в стек только те зависимости, которые ещё не посещены
         for dep in deps:
             if dep not in visited and depth + 1 <= max_depth:
                 stack.append((dep, depth + 1))
 
     return graph
+
+
+def topological_sort(graph):
+    in_degree = {}
+    all_nodes = set()
+    for pkg, deps in graph.items():
+        all_nodes.add(pkg)
+        for dep in deps:
+            all_nodes.add(dep)
+
+    for node in all_nodes:
+        in_degree[node] = 0
+
+    for pkg, deps in graph.items():
+        for dep in deps:
+            in_degree[dep] += 1
+
+    queue = [node for node in all_nodes if in_degree[node] == 0]
+    result = []
+
+    while queue:
+        current = queue.pop(0)
+        result.append(current)
+
+        # Уменьшаем степени зависимых
+        for pkg, deps in graph.items():
+            if current in deps:
+                in_degree[current] -= 1
+                if in_degree[current] == 0:
+                    queue.append(current)
+
+    return result
 
 
 def main():
@@ -156,6 +175,11 @@ def main():
         nargs="?",
         default="config.toml",
         help="Path to the config file (default: config.toml)"
+    )
+    parser.add_argument(
+        "--show-load-order",
+        action="store_true",
+        help="Show the load order of dependencies (topological sort)"
     )
     args = parser.parse_args()
 
@@ -177,13 +201,26 @@ def main():
 
         graph = build_dependency_graph(start_package, config)
 
-        print("\nDependency graph built:")
-        print("{")
-        items = list(graph.items())
-        for i, (pkg, deps) in enumerate(items):
-            comma = "," if i < len(items) - 1 else ""
-            print(f'  "{pkg}": {deps}{comma}')
-        print("}")
+        if args.show_load_order:
+            print("\nDependency graph built (for load order):")
+            print("{")
+            items = list(graph.items())
+            for i, (pkg, deps) in enumerate(items):
+                comma = "," if i < len(items) - 1 else ""
+                print(f'  "{pkg}": {deps}{comma}')
+            print("}")
+
+            load_order = topological_sort(graph)
+            print("\nLoad order (topological sort):")
+            print(load_order)
+        else:
+            print("\nDependency graph built:")
+            print("{")
+            items = list(graph.items())
+            for i, (pkg, deps) in enumerate(items):
+                comma = "," if i < len(items) - 1 else ""
+                print(f'  "{pkg}": {deps}{comma}')
+            print("}")
 
     except ValueError as e:
         print(e, file=sys.stderr)
