@@ -1,6 +1,9 @@
 import toml
 import sys
+import argparse
 from pathlib import Path
+from xml.etree import ElementTree as ET
+import json
 
 
 def load_config(config_path):
@@ -51,8 +54,26 @@ def validate_config(config):
         raise ValueError("Configuration errors:\n" + "\n".join(errors))
 
 
+def get_package_dependencies(package_name, repository_url):
+    # Заглушка: возвращает зависимости с версиями
+    return [
+        {"name": "Newtonsoft.Json", "version": "13.0.1"},
+        {"name": "Microsoft.Extensions.DependencyInjection", "version": "6.0.0"},
+        {"name": "Serilog", "version": "3.0.1"}
+    ]
+
+
 def main():
-    config_path = Path("config.toml")
+    parser = argparse.ArgumentParser(description="Dependency Graph Visualizer")
+    parser.add_argument(
+        "config",
+        nargs="?",
+        default="config.toml",
+        help="Path to the config file (default: config.toml)"
+    )
+    args = parser.parse_args()
+
+    config_path = Path(args.config)
 
     if not config_path.exists():
         print(f"Configuration file {config_path} not found", file=sys.stderr)
@@ -62,13 +83,31 @@ def main():
         config = load_config(config_path)
         validate_config(config)
 
+        print("Configuration loaded:")
         for key, value in config.items():
-            print(f"{key} = {value}")
+            print(f"  {key}: {value}")
+
+        package_name = config['package_name']
+        repository_url = config['repository_url']
+        filter_substring = config.get('filter_substring', "")
+
+        dependencies = get_package_dependencies(package_name, repository_url)
+
+        # Фильтрация зависимостей
+        if filter_substring:
+            dependencies = [
+                dep for dep in dependencies
+                if filter_substring.lower() in dep['name'].lower()
+            ]
+
+        print("\nDependencies found:")
+        print(json.dumps(dependencies, indent=2))
+
     except ValueError as e:
         print(e, file=sys.stderr)
         sys.exit(1)
     except Exception as e:
-        print(f"Error loading configuration: {e}", file=sys.stderr)
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
 
