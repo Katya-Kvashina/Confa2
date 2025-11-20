@@ -1,7 +1,7 @@
-package_name = "A"
-repository_url = "https://example.com"
-test_repo_mode = true
-test_repo_path = "test_graph1.txt"
-output_image = "graph1.svg"
-max_depth = 3
+package_name = "System.Memory"
+repository_url = "https://api.nuget.org/v3-flatcontainer/"
+test_repo_mode = false
+output_image = "system_memory_deps.svg"
+max_depth = 2
 filter_substring = ""
+package_version = "4.5.4"

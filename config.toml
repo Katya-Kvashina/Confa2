@@ -1,6 +1,7 @@
-package_name = "example-package"
-repository_url = "https://github.com/example/repo"
+package_name = "Microsoft.Extensions.DependencyInjection"
+repository_url = "https://api.nuget.org/v3-flatcontainer/"
 test_repo_mode = false
-output_image = "graph.svg"
-max_depth = 3
+output_image = "deps.svg"
+max_depth = 2
 filter_substring = ""
+package_version = "6.0.0"

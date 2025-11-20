@@ -4,6 +4,11 @@ import argparse
 from pathlib import Path
 import json
 import subprocess
+import requests
+import tempfile
+import zipfile
+from xml.etree import ElementTree as ET
+from urllib.parse import urljoin
 
 
 def load_config(config_path):
@@ -77,21 +82,94 @@ def get_dependencies_from_test_graph(graph, package_name):
     return graph.get(package_name, [])
 
 
-def get_package_dependencies_real(package_name, repository_url):
-    # Заглушка: возвращает зависимости с версиями
-    deps_map = {
-        'example-package': [
-            {"name": "Newtonsoft.Json", "version": "13.0.1"},
-            {"name": "Microsoft.Extensions.DependencyInjection", "version": "6.0.0"},
-        ],
-        'Newtonsoft.Json': [],
-        'Microsoft.Extensions.DependencyInjection': [
-            {"name": "Microsoft.Extensions.Primitives", "version": "6.0.0"}
-        ],
-        'Microsoft.Extensions.Primitives': []
+def get_package_dependencies_real_nuget(package_name, repository_url, package_version):
+    """
+    Извлекает зависимости из .nuspec файла пакета .NET (NuGet).
+    repository_url должен быть URL к NuGet API (например, https://api.nuget.org/v3-flatcontainer/)
+    """
+    # Попробуем получить .nuspec по API
+    # URL: https://api.nuget.org/v3-flatcontainer/{package_name-lower}/{version}/{package_name-lower}.nuspec
+    package_name_lower = package_name.lower()
+    nuspec_url = f"{repository_url.rstrip('/')}/{package_name_lower}/{package_version}/{package_name_lower}.nuspec"
+
+    response = requests.get(nuspec_url)
+    if response.status_code == 200:
+        nuspec_content = response.text
+    else:
+        # Попробуем скачать .nupkg и извлечь .nuspec
+        nupkg_url = f"{repository_url.rstrip('/')}/{package_name_lower}/{package_version}/{package_name_lower}.{package_version}.nupkg"
+        response = requests.get(nupkg_url)
+        if response.status_code != 200:
+            # --- ИСПРАВЛЕНО: Возвращаем пустой список, если .nuspec/.nupkg не найден ---
+            print(f"[WARNING] Could not download .nuspec or .nupkg for {package_name} version {package_version} from {repository_url}. Skipping dependencies for this package.", file=sys.stderr)
+            return []
+            # raise ValueError(f"Could not download .nuspec or .nupkg for {package_name} version {package_version} from {repository_url}")
+
+        # Создаём временный файл .nupkg
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".nupkg") as temp_nupkg:
+            temp_nupkg.write(response.content)
+            temp_nupkg_path = temp_nupkg.name
+
+        try:
+            # .nupkg - это zip-архив
+            with zipfile.ZipFile(temp_nupkg_path, 'r') as zip_ref:
+                # Ищем файл .nuspec внутри
+                nuspec_filename = None
+                for name in zip_ref.namelist():
+                    if name.lower().endswith('.nuspec'):
+                        nuspec_filename = name
+                        break
+
+                if not nuspec_filename:
+                    print(f"[WARNING] .nuspec file not found inside .nupkg for {package_name}. Skipping dependencies for this package.", file=sys.stderr)
+                    return []
+
+                with zip_ref.open(nuspec_filename) as nuspec_file:
+                    nuspec_content = nuspec_file.read().decode('utf-8')
+
+        finally:
+            import os
+            os.unlink(temp_nupkg_path)
+
+    # Парсим .nuspec
+    try:
+        root = ET.fromstring(nuspec_content)
+    except ET.ParseError as e:
+        print(f"[ERROR] Could not parse .nuspec file for {package_name}: {e}. Skipping dependencies for this package.", file=sys.stderr)
+        return []
+
+    # Пространства имён в .nuspec
+    namespaces = {
+        'ns': 'http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd',
+        'legacy': 'http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd'
     }
-    result = deps_map.get(package_name, [])
-    return [{"name": dep["name"], "version": dep["version"]} for dep in result]
+
+    # Ищем зависимости в <metadata><dependencies>
+    # --- ИСПРАВЛЕНО: Явная проверка на None ---
+    metadata = root.find('.//ns:metadata', namespaces) or root.find('.//legacy:metadata', namespaces)
+    if metadata is None:
+        print(f"[WARNING] <metadata> not found in .nuspec for {package_name}. Skipping dependencies for this package.", file=sys.stderr)
+        return []
+
+    dependencies = metadata.find('.//ns:dependencies', namespaces) or metadata.find('.//legacy:dependencies', namespaces)
+    if dependencies is None:
+        return []
+
+    deps_list = []
+    # Ищем <dependency id="..." version="..." />
+    # --- ИСПРАВЛЕНО: Явная проверка на None для найденных элементов ---
+    for dep in dependencies.findall('.//ns:dependency', namespaces):
+        id_elem = dep.get('id')
+        if id_elem:
+            deps_list.append(id_elem)
+    for dep in dependencies.findall('.//legacy:dependency', namespaces):
+        id_elem = dep.get('id')
+        if id_elem:
+            deps_list.append(id_elem)
+
+    # Убираем дубликаты
+    deps_list = list(set(deps_list))
+    return deps_list
 
 
 def build_dependency_graph(start_package, config):
@@ -104,16 +182,16 @@ def build_dependency_graph(start_package, config):
         dependencies_func = lambda pkg: get_dependencies_from_test_graph(graph_data, pkg)
     else:
         repo_url = config['repository_url']
-        dependencies_func = lambda pkg: [
-            d['name'] for d in get_package_dependencies_real(pkg, repo_url)
-        ]
+        package_version = config.get('package_version', '1.0.0') # Используем .get для безопасности
+        dependencies_func = lambda pkg: get_package_dependencies_real_nuget(pkg, repo_url, config['package_version'])
+
 
     graph = {}
     visited = set()
-    stack = [(start_package, 0)]
+    stack = [(start_package, 0)] # DFS без рекурсии
 
     while stack:
-        current, depth = stack.pop()
+        current, depth = stack.pop() # Это делает его DFS
 
         if depth > max_depth:
             continue
@@ -232,6 +310,11 @@ def main():
     try:
         config = load_config(config_path)
         validate_config(config)
+
+        # Проверим, есть ли package_version в config, если нет, добавим или выведем ошибку
+        if 'package_version' not in config:
+            config['package_version'] = '1.0.0' # Или вызвать ошибку
+            # raise ValueError("package_version is required in config.toml for real repo mode")
 
         print("Configuration loaded:")
         for key, value in config.items():
